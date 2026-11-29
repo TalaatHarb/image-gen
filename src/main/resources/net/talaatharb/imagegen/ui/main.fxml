@@ -23,6 +23,7 @@
                 </Tab>
                 <Tab fx:id="editingTab" text="Image Editing"/>
                 <Tab fx:id="upscalingTab" text="Upscaling"/>
+                <Tab fx:id="ocrTab" text="OCR"/>
             </tabs>
         </TabPane>
     </center>

@@ -46,6 +46,9 @@ public class MainController {
     private final com.google.inject.Provider<ImageUpscalingPane> upscalingPane;
     @FXML private javafx.scene.control.Tab editingTab;
     @FXML private javafx.scene.control.Tab upscalingTab;
+    @FXML private javafx.scene.control.Tab ocrTab;
+    private final com.google.inject.Provider<OcrPane> ocrPane;
+    private final List<net.talaatharb.imagegen.service.OcrService> ocrServices;
 
     @FXML private Label statusLabel;
     @FXML private ProgressBar statusProgress;
@@ -61,7 +64,8 @@ public class MainController {
             com.google.inject.Provider<ImageEditingPane> editingPane,
             com.google.inject.Provider<ImageUpscalingPane> upscalingPane,
             List<net.talaatharb.imagegen.service.ImageEditingService> editingServices,
-            List<net.talaatharb.imagegen.service.ImageUpscalingService> upscalingServices) {
+            List<net.talaatharb.imagegen.service.ImageUpscalingService> upscalingServices,
+            com.google.inject.Provider<OcrPane> ocrPane, List<net.talaatharb.imagegen.service.OcrService> ocrServices) {
         this.runner = runner;
         this.settings = settings;
         this.store = store;
@@ -72,12 +76,15 @@ public class MainController {
         this.upscalingPane = upscalingPane;
         this.editingServices = editingServices;
         this.upscalingServices = upscalingServices;
+        this.ocrPane = ocrPane;
+        this.ocrServices = ocrServices;
     }
 
     @FXML
     private void initialize() {
         editingTab.setContent(editingPane.get());
         upscalingTab.setContent(upscalingPane.get());
+        ocrTab.setContent(ocrPane.get());
         statusLabel.textProperty().bind(runner.messageProperty());
         statusProgress.progressProperty().bind(runner.progressProperty());
         statusProgress.visibleProperty().bind(runner.runningProperty());
@@ -168,12 +175,15 @@ public class MainController {
         editMode.setValue(settings.mcpEditingMode());
         Spinner<Double> editStrength = new Spinner<>(0.05, 1.0, (double) settings.mcpEditingStrength(), 0.05);
         Spinner<Integer> upscaleTile = new Spinner<>(32, 256, settings.mcpUpscalingTileSize(), 32);
+        var ocrModel = UiSupport.modelCombo(ocrServices);
+        selectConfigured(ocrModel, settings.mcpOcrModel());
         fields.addRow(2, new Label("Img2img / inpainting model:"), editModel);
         fields.addRow(3, new Label("Instruction editing model:"), instructionModel);
         fields.addRow(4, new Label("Default editing mode:"), editMode);
         fields.addRow(5, new Label("Editing strength:"), editStrength);
         fields.addRow(6, new Label("Upscaling model (4x):"), upscaleModel);
         fields.addRow(7, new Label("Upscaling tile size:"), upscaleTile);
+        fields.addRow(8, new Label("OCR model:"), ocrModel);
         dialog.getDialogPane().setContent(fields);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
         javafx.scene.Node ok = dialog.getDialogPane().lookupButton(ButtonType.OK);
@@ -196,6 +206,7 @@ public class MainController {
                     settings.setMcpTaskDefaults(editModel.getValue().id(), instructionModel.getValue().id(),
                             editMode.getValue(), editStrength.getValue().floatValue(),
                             upscaleModel.getValue().id(), upscaleTile.getValue());
+                    settings.setMcpOcrModel(ocrModel.getValue().id());
                 });
     }
 

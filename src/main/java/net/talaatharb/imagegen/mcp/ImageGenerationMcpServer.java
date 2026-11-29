@@ -39,6 +39,7 @@ import net.talaatharb.imagegen.service.PreviewListener;
 import net.talaatharb.imagegen.service.ImageEditingRequest;
 import net.talaatharb.imagegen.service.ImageEditingService;
 import net.talaatharb.imagegen.service.ImageUpscalingService;
+import net.talaatharb.imagegen.service.OcrService;
 import net.talaatharb.imagegen.image.ImageInputs;
 import java.awt.image.BufferedImage;
 import net.talaatharb.imagegen.ui.TaskRunner;
@@ -59,13 +60,20 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
     private final TaskRunner runner;
     private final List<ImageEditingService> editors;
     private final List<ImageUpscalingService> upscalers;
+    private final List<OcrService> ocrServices;
     private HttpServer server;
     private ExecutorService executor;
     private String defaultModel;
 
-    @Inject
     public ImageGenerationMcpServer(AppSettings settings, List<ImageGenerationService> models, TaskRunner runner,
             List<ImageEditingService> editors, List<ImageUpscalingService> upscalers) {
+        this(settings, models, runner, editors, upscalers, List.of());
+    }
+
+    @Inject
+    public ImageGenerationMcpServer(AppSettings settings, List<ImageGenerationService> models, TaskRunner runner,
+            List<ImageEditingService> editors, List<ImageUpscalingService> upscalers, List<OcrService> ocrServices) {
+        this.ocrServices = ocrServices;
         this.settings = settings;
         this.models = models;
         this.runner = runner;
@@ -171,7 +179,7 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
             }
             JsonNode id = request.get("id");
             boolean imageTool = "tools/call".equals(request.path("method").asText())
-                    && Set.of("edit_image", "upscale_image").contains(request.path("params").path("name").asText());
+                    && Set.of("edit_image", "upscale_image", "ocr_image").contains(request.path("params").path("name").asText());
             if (!imageTool && body.length > MAX_BODY) {
                 send(exchange, 413, Map.of("error", "Non-image requests must fit within 64 KiB"));
                 return;
@@ -229,7 +237,14 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
                             "inputSchema", Map.of("type", "object", "required", List.of("image"),
                                     "properties", Map.of("image", imageSchema(), "model",
                                             Map.of("type", List.of("string", "null"), "default", settings.mcpUpscalingModel()),
-                                            "tile_size", optionalNumber("Tile size: 32-256 in multiples of 32", true))))));
+                                            "tile_size", optionalNumber("Tile size: 32-256 in multiples of 32", true)))),
+                    Map.of("name", "ocr_image", "description",
+                            "Read the text in a base64 PNG/JPEG locally (Markdown for OCRia-1, plain text for small models). "
+                                    + "Download the model in the app first; see list_models. Large models can take minutes.",
+                            "inputSchema", Map.of("type", "object", "required", List.of("image"),
+                                    "properties", Map.of("image", imageSchema(), "model",
+                                            Map.of("type", List.of("string", "null"), "default", settings.mcpOcrModel(),
+                                                    "description", "OCR model ID or name; empty, null or 'default' uses the configured default"))))));
             case "tools/call" -> call(params);
             default -> throw new UnknownMethodException("Unknown method: " + method);
         };
@@ -295,7 +310,9 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
                                     .map(ImageEditingRequest.Mode::id).toList())).toList(),
                     "upscaling", upscalers.stream().map(m -> Map.of("id", m.id(), "name", m.displayName(),
                             "installed", m.isInstalled(), "scale", m.scale())).toList(),
-                    "task_defaults", Map.of("edit_model", settings.mcpEditingModel(),
+                    "ocr", ocrServices.stream().map(m -> Map.of("id", m.id(), "name", m.displayName(),
+                            "installed", m.isInstalled())).toList(),
+                    "task_defaults", Map.of("ocr_model", settings.mcpOcrModel(), "edit_model", settings.mcpEditingModel(),
                             "instruction_model", settings.mcpInstructionModel(), "edit_mode", settings.mcpEditingMode(),
                             "strength", settings.mcpEditingStrength(), "upscale_model", settings.mcpUpscalingModel(),
                             "tile_size", settings.mcpUpscalingTileSize()))), false);
@@ -308,6 +325,9 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
         }
         if ("upscale_image".equals(name)) {
             return upscale(args);
+        }
+        if ("ocr_image".equals(name)) {
+            return ocr(args);
         }
         if (!"generate_image".equals(name)) {
             throw new IllegalArgumentException("Unknown tool: " + name);
@@ -490,6 +510,44 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
         } catch (ExecutionException e) {
             LOG.warn("MCP upscaling failed", e.getCause());
             return textResult(e.getCause().getMessage() == null ? "Upscaling failed" : e.getCause().getMessage(), true);
+        }
+    }
+
+    private Object ocr(JsonNode args) throws IOException {
+        LOG.info("Received MCP ocr_image call");
+        List<String> warnings = new ArrayList<>();
+        ignoreExtra(args, Set.of("image", "model"), warnings);
+        if (ocrServices.isEmpty()) {
+            throw new IllegalStateException("No OCR models are available");
+        }
+        String fallback = ocrServices.stream().anyMatch(m -> m.id().equals(settings.mcpOcrModel()))
+                ? settings.mcpOcrModel() : ocrServices.get(0).id();
+        OcrService service = chooseModel(args, ocrServices, fallback, warnings);
+        BufferedImage image = inputImage(args, "image");
+        LOG.info("MCP ocr_image requested: model={}, input={}x{}, corrections={}",
+                service.id(), image.getWidth(), image.getHeight(), warnings.size());
+        var job = runner.submitRemote("MCP OCR: " + service.displayName(), progress -> {
+            requireInstalled(service);
+            return service.recognize(image, progress);
+        });
+        try {
+            var result = job.get();
+            LOG.info("MCP ocr_image completed: model={}, chars={}, elapsedMs={}", result.modelId(),
+                    result.text().length(), result.elapsed().toMillis());
+            return Map.of("isError", false, "content", List.of(
+                    Map.of("type", "text", "text", result.text()),
+                    Map.of("type", "text", "text", json.writeValueAsString(Map.of("model", result.modelId(),
+                            "characters", result.text().length(), "elapsed_ms", result.elapsed().toMillis(),
+                            "warnings", warnings)))));
+        } catch (InterruptedException e) {
+            job.cancel(true);
+            Thread.currentThread().interrupt();
+            return textResult("OCR cancelled", true);
+        } catch (CancellationException e) {
+            return textResult("OCR cancelled", true);
+        } catch (ExecutionException e) {
+            LOG.warn("MCP OCR failed", e.getCause());
+            return textResult(e.getCause().getMessage() == null ? "OCR failed" : e.getCause().getMessage(), true);
         }
     }
 

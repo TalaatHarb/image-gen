@@ -20,6 +20,10 @@ import net.talaatharb.imagegen.model.ModelStore;
 import net.talaatharb.imagegen.service.ImageGenerationService;
 import net.talaatharb.imagegen.service.ImageEditingService;
 import net.talaatharb.imagegen.service.ImageUpscalingService;
+import net.talaatharb.imagegen.service.OcrService;
+import net.talaatharb.imagegen.generation.llamacpp.LlamaCppEngine;
+import net.talaatharb.imagegen.generation.llamacpp.LlamaCppOcrModel;
+import net.talaatharb.imagegen.generation.llamacpp.LlamaCppOcrService;
 import net.talaatharb.imagegen.generation.sdcpp.SdCppImageEditingService;
 import net.talaatharb.imagegen.generation.sdcpp.SdCppUpscalingService;
 
@@ -74,6 +78,17 @@ public class AppModule extends AbstractModule {
                 .map(SdCppImageGenerationService.class::cast)
                 .filter(s -> List.of("sd15", "sd15-lcm", "flux2-klein-4b").contains(s.id()))
                 .<ImageEditingService>map(SdCppImageEditingService::new).toList();
+    }
+
+    @Provides @Singleton
+    LlamaCppEngine llamaCppEngine(ModelStore store, HuggingFaceDownloader downloader) {
+        return new LlamaCppEngine(store, downloader, GpuRuntime::isRequested);
+    }
+
+    @Provides @Singleton
+    List<OcrService> ocrServices(LlamaCppEngine engine, ModelStore store, HuggingFaceDownloader downloader) {
+        return LlamaCppOcrModel.all().stream()
+                .<OcrService>map(m -> new LlamaCppOcrService(m, engine, store, downloader)).toList();
     }
 
     @Provides @Singleton
