@@ -24,6 +24,8 @@ final class ApplicationTray implements AutoCloseable {
     private TrayIcon icon;
     private CheckboxMenuItem mcp;
     private MenuItem mcpSettings;
+    private CheckboxMenuItem gpu;
+    private MenuItem gpuSettings;
 
     ApplicationTray(Stage stage, MainController controller) {
         this.stage = stage;
@@ -36,6 +38,9 @@ final class ApplicationTray implements AutoCloseable {
         }
         AWTException[] failure = new AWTException[1];
         boolean mcpEnabled = controller.mcpEnabledProperty().get();
+        boolean gpuEnabled = controller.gpuEnabledProperty().get();
+        boolean gpuDisabled = controller.gpuToggleDisabledProperty().get();
+        boolean gpuSettingsDisabled = controller.gpuSettingsDisabledProperty().get();
         onAwtThread(() -> {
             PopupMenu menu = new PopupMenu();
             MenuItem maximize = new MenuItem("Maximize");
@@ -61,6 +66,26 @@ final class ApplicationTray implements AutoCloseable {
             menu.add(mcp);
             menu.add(mcpSettings);
             menu.addSeparator();
+            gpu = new CheckboxMenuItem("GPU acceleration", gpuEnabled);
+            gpu.setEnabled(!gpuDisabled);
+            gpu.addItemListener(e -> {
+                boolean enabled = gpu.getState();
+                Platform.runLater(() -> {
+                    controller.setGpuEnabled(enabled);
+                    updateGpuMenu();
+                });
+            });
+            gpuSettings = new MenuItem("GPU settings...");
+            gpuSettings.setEnabled(!gpuSettingsDisabled);
+            gpuSettings.addActionListener(e -> Platform.runLater(() -> {
+                if (!controller.gpuSettingsDisabledProperty().get()) {
+                    maximize();
+                    controller.showGpuSettings();
+                }
+            }));
+            menu.add(gpu);
+            menu.add(gpuSettings);
+            menu.addSeparator();
             menu.add(exit);
             TrayIcon candidate = new TrayIcon(createIcon(), "Image Gen Studio", menu);
             candidate.setImageAutoSize(true);
@@ -76,6 +101,9 @@ final class ApplicationTray implements AutoCloseable {
             throw failure[0];
         }
         controller.mcpEnabledProperty().addListener((observable, oldValue, enabled) -> updateMcpMenu(enabled));
+        controller.gpuEnabledProperty().addListener((observable, oldValue, enabled) -> updateGpuMenu());
+        controller.gpuToggleDisabledProperty().addListener((observable, oldValue, disabled) -> updateGpuMenu());
+        controller.gpuSettingsDisabledProperty().addListener((observable, oldValue, disabled) -> updateGpuMenu());
         Platform.setImplicitExit(false);
         stage.setOnCloseRequest(event -> {
             event.consume();
@@ -87,6 +115,17 @@ final class ApplicationTray implements AutoCloseable {
         EventQueue.invokeLater(() -> {
             mcp.setState(enabled);
             mcpSettings.setEnabled(!enabled);
+        });
+    }
+
+    private void updateGpuMenu() {
+        boolean enabled = controller.gpuEnabledProperty().get();
+        boolean toggleDisabled = controller.gpuToggleDisabledProperty().get();
+        boolean settingsDisabled = controller.gpuSettingsDisabledProperty().get();
+        EventQueue.invokeLater(() -> {
+            gpu.setState(enabled);
+            gpu.setEnabled(!toggleDisabled);
+            gpuSettings.setEnabled(!settingsDisabled);
         });
     }
 

@@ -18,6 +18,8 @@ public final class SdCppImageEditingService implements ImageEditingService {
     @Override public String displayName() { return generation.displayName(); }
     @Override public String description() { return generation.description(); }
     @Override public boolean isInstalled() { return generation.isInstalled(); }
+    @Override public boolean isModelInstalled() { return generation.isModelInstalled(); }
+    @Override public void installRuntime(ProgressListener progress) throws IOException { generation.installRuntime(progress); }
     @Override public long missingDownloadBytes() { return generation.missingDownloadBytes(); }
     @Override public void install(ProgressListener progress) throws IOException { generation.install(progress); }
     @Override public GenerationDefaults defaults() { return generation.defaults(); }

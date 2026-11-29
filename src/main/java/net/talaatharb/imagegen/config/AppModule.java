@@ -82,7 +82,7 @@ public class AppModule extends AbstractModule {
 
     @Provides @Singleton
     LlamaCppEngine llamaCppEngine(ModelStore store, HuggingFaceDownloader downloader) {
-        return new LlamaCppEngine(store, downloader, GpuRuntime::isRequested);
+        return new LlamaCppEngine(store, downloader, GpuRuntime::isRequested, settings);
     }
 
     @Provides @Singleton

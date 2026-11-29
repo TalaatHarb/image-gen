@@ -39,7 +39,9 @@ public final class SdCppUpscalingService implements ImageUpscalingService {
     @Override public String displayName() { return name; }
     @Override public String description() { return "Real-ESRGAN 4x neural upscaling; BSD-3-Clause. " + (bytes >> 20) + " MB."; }
     @Override public int scale() { return 4; }
-    @Override public boolean isInstalled() { return engine.isInstalled() && Files.isRegularFile(model); }
+    @Override public boolean isInstalled() { return engine.isInstalled() && isModelInstalled(); }
+    @Override public boolean isModelInstalled() { return Files.isRegularFile(model); }
+    @Override public void installRuntime(ProgressListener progress) throws IOException { engine.install(progress); }
     @Override public long missingDownloadBytes() {
         return (engine.isInstalled() ? 0 : 30L << 20) + (Files.isRegularFile(model) ? 0 : bytes);
     }

@@ -19,7 +19,7 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Recovers missing Vulkan registration using manifests for an active adapter's registered OpenGL DLL. */
-final class WindowsVulkanDrivers {
+public final class WindowsVulkanDrivers {
     private static final Logger LOG = LoggerFactory.getLogger(WindowsVulkanDrivers.class);
     private static final String DISCOVER = """
             $ErrorActionPreference = 'Stop'
@@ -41,7 +41,7 @@ final class WindowsVulkanDrivers {
     private WindowsVulkanDrivers() {
     }
 
-    static void configure(Map<String, String> environment) {
+    public static void configure(Map<String, String> environment) {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
         if (!os.startsWith("windows") || !(arch.equals("amd64") || arch.equals("x86_64"))

@@ -96,7 +96,7 @@ public class MainController {
             gpuCheck.setSelected(GpuRuntime.isRequested());
             gpuCheck.disableProperty().bind(runner.runningProperty());
             gpuCheck.setTooltip(new Tooltip("Runs stable-diffusion.cpp models with Vulkan (requires a working Vulkan "
-                    + "driver). ONNX models use DirectML on Windows and remain on CPU on Linux."));
+                    + "driver), and OCR with llama.cpp. ONNX models use DirectML on Windows and remain on CPU on Linux."));
         } else if (SdCppPlatform.current(true).map(SdCppPlatform::gpu).orElse(false)) {
             gpuCheck.setSelected(true);
             gpuCheck.setDisable(true);
@@ -316,6 +316,30 @@ public class MainController {
         }
     }
 
+    public javafx.beans.property.ReadOnlyBooleanProperty gpuEnabledProperty() {
+        return gpuCheck.selectedProperty();
+    }
+
+    public javafx.beans.property.ReadOnlyBooleanProperty gpuToggleDisabledProperty() {
+        return gpuCheck.disabledProperty();
+    }
+
+    public javafx.beans.property.ReadOnlyBooleanProperty gpuSettingsDisabledProperty() {
+        return gpuSettingsButton.disabledProperty();
+    }
+
+    public void setGpuEnabled(boolean enabled) {
+        if (!gpuCheck.isDisabled() && gpuCheck.isSelected() != enabled) {
+            gpuCheck.fire();
+        }
+    }
+
+    public void showGpuSettings() {
+        if (!gpuSettingsButton.isDisabled()) {
+            onGpuSettings();
+        }
+    }
+
     @FXML
     private void onGpuToggled() {
         boolean wanted = gpuCheck.isSelected();
@@ -339,7 +363,8 @@ public class MainController {
         boolean started = runner.submit("Installing the GPU runtime", progress -> {
             GpuRuntime.install(store, progress);
             return null;
-        }, ignored -> enableInstalledRuntime(), error -> gpuCheck.setSelected(false));
+        }, ignored -> enableInstalledRuntime(), error -> gpuCheck.setSelected(false),
+                () -> gpuCheck.setSelected(false));
         if (!started) {
             gpuCheck.setSelected(false);
         }

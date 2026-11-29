@@ -61,6 +61,11 @@ public class TaskRunner {
         return submit(title, work, onSuccess, onFailure, () -> {}, true);
     }
 
+    public <T> boolean submit(String title, Work<T> work, Consumer<T> onSuccess, Consumer<Throwable> onFailure,
+            Runnable onCancelled) {
+        return submit(title, work, onSuccess, onFailure, onCancelled, true);
+    }
+
     /** HTTP jobs share the UI queue, but return errors to the client instead of opening dialogs. */
     public <T> CompletableFuture<T> submitRemote(String title, Work<T> work) {
         CompletableFuture<T> result = new CompletableFuture<>();

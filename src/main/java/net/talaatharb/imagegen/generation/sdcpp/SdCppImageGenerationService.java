@@ -102,7 +102,17 @@ public class SdCppImageGenerationService implements ImageGenerationService {
 
     @Override
     public boolean isInstalled() {
-        return engine.isInstalled() && HuggingFaceDownloader.allPresent(files());
+        return engine.isInstalled() && isModelInstalled();
+    }
+
+    @Override
+    public boolean isModelInstalled() {
+        return HuggingFaceDownloader.allPresent(files());
+    }
+
+    @Override
+    public void installRuntime(ProgressListener progress) throws IOException {
+        engine.install(progress);
     }
 
     @Override

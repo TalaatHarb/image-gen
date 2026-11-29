@@ -176,12 +176,31 @@ class ImageGenerationMcpServerTest {
                     .path("error").path("code").asInt(), args);
         }
         lcm.installed = false;
+        lcm.runtimeInstalled = false;
         JsonNode result = rpc("tools/call", """
                 {"name":"generate_image","arguments":{"prompt":"fox"}}
                 """).path("result");
         assertTrue(result.path("isError").asBoolean());
         assertTrue(result.path("content").get(0).path("text").asText().contains("Download"));
         assertNull(lcm.last);
+        assertFalse(lcm.runtimeInstalled);
+    }
+
+    @Test
+    void installsOnlyMissingRuntimesForCachedModels() throws Exception {
+        lcm.runtimeInstalled = false;
+        JsonNode generated = rpc("tools/call", """
+                {"name":"generate_image","arguments":{"prompt":"fox"}}
+                """).path("result");
+        assertFalse(generated.path("isError").asBoolean(), generated.toString());
+        assertTrue(lcm.runtimeInstalled);
+
+        ocr.runtimeInstalled = false;
+        JsonNode read = rpc("tools/call", """
+                {"name":"ocr_image","arguments":{"image":"%s"}}
+                """.formatted(encodedImage(64, 64))).path("result");
+        assertFalse(read.path("isError").asBoolean(), read.toString());
+        assertTrue(ocr.runtimeInstalled);
     }
 
     @Test
@@ -349,10 +368,13 @@ class ImageGenerationMcpServerTest {
     }
 
     private static final class FakeOcr implements net.talaatharb.imagegen.service.OcrService {
+        private boolean runtimeInstalled = true;
         @Override public String id() { return "fake-ocr"; }
         @Override public String displayName() { return id(); }
         @Override public String description() { return "test"; }
-        @Override public boolean isInstalled() { return true; }
+        @Override public boolean isInstalled() { return runtimeInstalled; }
+        @Override public boolean isModelInstalled() { return true; }
+        @Override public void installRuntime(ProgressListener progress) { runtimeInstalled = true; }
         @Override public void install(ProgressListener progress) { fail("Must not download"); }
         @Override public net.talaatharb.imagegen.service.OcrResult recognize(BufferedImage image,
                 ProgressListener progress) {
@@ -379,13 +401,16 @@ class ImageGenerationMcpServerTest {
     private static final class FakeModel implements ImageGenerationService {
         private final String id;
         private boolean installed = true;
+        private boolean runtimeInstalled = true;
         private ImageGenerationRequest last;
 
         FakeModel(String id) { this.id = id; }
         @Override public String id() { return id; }
         @Override public String displayName() { return id; }
         @Override public String description() { return "test"; }
-        @Override public boolean isInstalled() { return installed; }
+        @Override public boolean isInstalled() { return installed && runtimeInstalled; }
+        @Override public boolean isModelInstalled() { return installed; }
+        @Override public void installRuntime(ProgressListener progress) { runtimeInstalled = true; }
         @Override public void install(ProgressListener progress) { fail("MCP must not download models"); }
         @Override public GenerationDefaults defaults() {
             return GenerationDefaults.distilled(64, 4, 12, List.of(64, 128));

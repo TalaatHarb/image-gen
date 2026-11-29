@@ -61,8 +61,11 @@ public final class LlamaCppOcrService implements OcrService {
     }
 
     @Override public boolean isInstalled() {
-        return engine.isInstalled() && HuggingFaceDownloader.allPresent(files());
+        return engine.isInstalled() && isModelInstalled();
     }
+
+    @Override public boolean isModelInstalled() { return HuggingFaceDownloader.allPresent(files()); }
+    @Override public void installRuntime(ProgressListener progress) throws IOException { engine.install(progress); }
 
     @Override public long missingDownloadBytes() {
         return (engine.isInstalled() ? 0 : ENGINE_BYTES) + (HuggingFaceDownloader.allPresent(files()) ? 0 : model.bytes());

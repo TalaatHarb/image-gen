@@ -74,16 +74,21 @@ instructions below if the prebuilt binary does not run.
 
 ## GPU acceleration (optional)
 
-Turn on **GPU** in the status bar. The setting is saved in `~/.image-gen/settings.properties`.
+Turn on **GPU** in the status bar or **GPU acceleration** in the tray. Both the toggle and **GPU settings...**
+are shared between the window and tray, and apply to new UI and MCP tasks. The setting is saved in
+`~/.image-gen/settings.properties`.
 
 - **sd.cpp models** switch to the Vulkan build of `sd-cli` (Windows and Linux), which works on NVIDIA, AMD and Intel GPUs without CUDA. It is downloaded the first time. On macOS, Metal is always used.
 - **ONNX models** use DirectML on Windows x64 (any DirectX 12 GPU). The DirectML build of ONNX Runtime (~15 MB) is downloaded the first time, and the app may need a restart.
+- **OCR models** use llama.cpp's Vulkan build on Windows and Linux, with automatic model-layer and vision-projector GPU offloading. On macOS the prebuilt Metal runtime is used.
 - With 4 GB of VRAM, prefer SDXS, SD 1.5 (+LCM) or SD-Turbo. The transformer models (PixArt, FLUX, Z-Image) need 6–8 GB or more, or run on the CPU with 16 GB+ of RAM.
 
 With GPU enabled, **GPU settings...** lists the devices detected by the installed sd.cpp GPU build.
 Select the desired GPU by name, or keep Automatic for the backend's default. The selection applies to
 generation, editing, upscaling and MCP tasks. If the device list changes, select it again instead of
-running on a different GPU. Listing devices may first download the sd.cpp GPU build.
+running on a different GPU. OCR matches the selected sd.cpp GPU by its reported description against
+llama.cpp's devices; if it is missing or ambiguous, OCR reports an error instead of choosing another GPU.
+Listing devices may first download the sd.cpp GPU build.
 
 The ONNX model uses a separate DirectML adapter index (DXGI enumeration order), which is **not**
 the Vulkan device number. Leave the DirectML field blank to prefer the high-performance adapter, or
@@ -176,8 +181,8 @@ The settings window (also available from the tray) includes these persistent def
 For example, `edit_image` takes `{"image":"<base64 PNG>","prompt":"make this a watercolor","mode":"img2img"}`
 and `upscale_image` takes `{"image":"<base64 PNG>","model":"default"}`.
 Download the desired model in the app first; MCP will report a missing-model error rather
-than initiate a large model download. GPU mode applies to MCP generation too (a missing
-GPU executable may still be downloaded). UI and MCP requests share one worker; a busy
+than initiate a large model download. GPU mode applies to MCP tasks too; if the model files are
+already present, a missing runtime executable is downloaded as needed. UI and MCP requests share one worker; a busy
 app returns a tool error. The status bar shows remote progress and **Cancel** cancels it.
 
 The server binds explicitly to **127.0.0.1**, never a wildcard address. Host and Origin

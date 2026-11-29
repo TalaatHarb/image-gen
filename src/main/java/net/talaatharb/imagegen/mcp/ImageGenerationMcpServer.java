@@ -353,7 +353,7 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
                 service.id(), request.width(), request.height(), request.steps(), request.guidanceScale(),
                 request.seed(), warnings.size());
         CompletableFuture<GeneratedImage> job = runner.submitRemote("MCP: " + service.displayName(), progress -> {
-            requireInstalled(service);
+            requireInstalled(service, progress);
             return service.generate(request, progress, PreviewListener.NONE);
         });
         return awaitImage(job, "generate_image", warnings);
@@ -418,9 +418,17 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
 
     }
 
-    private static void requireInstalled(net.talaatharb.imagegen.service.ImageModelService service) {
-        if (!service.isInstalled()) {
+    private static void requireInstalled(net.talaatharb.imagegen.service.ImageModelService service,
+            net.talaatharb.imagegen.model.ProgressListener progress) throws IOException {
+        if (!service.isModelInstalled()) {
             throw new IllegalStateException("Download " + service.displayName() + " in the app before using MCP");
+        }
+        if (!service.isInstalled()) {
+            service.installRuntime(progress);
+            if (!service.isInstalled()) {
+                throw new IllegalStateException("The selected runtime for " + service.displayName()
+                        + " is not installed");
+            }
         }
     }
 
@@ -463,7 +471,7 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
         LOG.info("MCP edit_image requested: model={}, mode={}, input={}x{}, corrections={}",
                 service.id(), mode.id(), image.getWidth(), image.getHeight(), warnings.size());
         return awaitImage(runner.submitRemote("MCP editing: " + service.displayName(), progress -> {
-            requireInstalled(service);
+            requireInstalled(service, progress);
             return service.edit(request, progress, PreviewListener.NONE);
         }), "edit_image", warnings);
     }
@@ -483,7 +491,7 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
         LOG.info("MCP upscale_image requested: model={}, input={}x{}, tile={}, corrections={}",
                 service.id(), image.getWidth(), image.getHeight(), tile, warnings.size());
         var job = runner.submitRemote("MCP upscaling: " + service.displayName(), progress -> {
-            requireInstalled(service);
+            requireInstalled(service, progress);
             return service.upscale(image, tile, progress);
         });
         try {
@@ -527,7 +535,7 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
         LOG.info("MCP ocr_image requested: model={}, input={}x{}, corrections={}",
                 service.id(), image.getWidth(), image.getHeight(), warnings.size());
         var job = runner.submitRemote("MCP OCR: " + service.displayName(), progress -> {
-            requireInstalled(service);
+            requireInstalled(service, progress);
             return service.recognize(image, progress);
         });
         try {

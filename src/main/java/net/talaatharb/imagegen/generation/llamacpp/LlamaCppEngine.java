@@ -33,6 +33,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import net.talaatharb.imagegen.model.HuggingFaceDownloader;
 import net.talaatharb.imagegen.model.ModelStore;
 import net.talaatharb.imagegen.model.ProgressListener;
+import net.talaatharb.imagegen.config.AppSettings;
+import net.talaatharb.imagegen.generation.sdcpp.WindowsVulkanDrivers;
 import net.talaatharb.imagegen.service.ImageServiceException;
 
 /**
@@ -50,14 +52,21 @@ public class LlamaCppEngine {
     private final ModelStore store;
     private final HuggingFaceDownloader downloader;
     private final BooleanSupplier gpuRequested;
+    private final AppSettings settings;
     private final ObjectMapper json = new ObjectMapper();
     private final Object runLock = new Object();
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     public LlamaCppEngine(ModelStore store, HuggingFaceDownloader downloader, BooleanSupplier gpuRequested) {
+        this(store, downloader, gpuRequested, null);
+    }
+
+    public LlamaCppEngine(ModelStore store, HuggingFaceDownloader downloader, BooleanSupplier gpuRequested,
+            AppSettings settings) {
         this.store = store;
         this.downloader = downloader;
         this.gpuRequested = gpuRequested;
+        this.settings = settings;
     }
 
     /** A chat request: the optional system prompt and user text, plus one PNG image. */
@@ -186,13 +195,72 @@ public class LlamaCppEngine {
         }
     }
 
-    static List<String> serverArguments(ChatRequest request, int port, int threads) {
+    static List<String> serverArguments(ChatRequest request, int port, int threads, boolean gpu, String device) {
         List<String> args = new ArrayList<>(List.of("-m", request.model().toAbsolutePath().toString(),
                 "--mmproj", request.mmproj().toAbsolutePath().toString(), "--jinja",
                 "-c", Integer.toString(request.contextSize()), "-np", "1",
                 "-t", Integer.toString(threads), "-tb", Integer.toString(threads), "--temp", "0",
                 "--host", "127.0.0.1", "--port", Integer.toString(port)));
+        if (gpu) {
+            args.addAll(List.of("--n-gpu-layers", "auto", "--mmproj-offload"));
+            if (!device.isEmpty()) {
+                args.addAll(List.of("--device", device));
+            }
+        } else {
+            args.addAll(List.of("--device", "none", "--n-gpu-layers", "0", "--no-mmproj-offload"));
+        }
         return args;
+    }
+
+    record Device(String name, String description) {}
+
+    static List<Device> parseDevices(String output) {
+        var pattern = java.util.regex.Pattern.compile("^\\s+([^\\s:]+): (.+) \\(\\d+ MiB, \\d+ MiB free\\)\\s*$");
+        return output.lines().map(pattern::matcher).filter(java.util.regex.Matcher::matches)
+                .map(m -> new Device(m.group(1), m.group(2))).toList();
+    }
+
+    static String selectedDevice(List<Device> devices, String description) {
+        if (devices.isEmpty()) {
+            throw new ImageServiceException("llama.cpp found no GPU devices. Check the GPU driver and runtime.");
+        }
+        if (description.isEmpty()) {
+            return "";
+        }
+        List<Device> matches = devices.stream().filter(d -> d.description().equals(description)).toList();
+        if (matches.size() != 1) {
+            throw new ImageServiceException("The selected sd.cpp GPU cannot be uniquely matched in llama.cpp: "
+                    + description + ". Choose Automatic or another GPU in GPU settings.");
+        }
+        return matches.get(0).name();
+    }
+
+    private String gpuDevice(Path exe) throws IOException {
+        ProcessBuilder builder = new ProcessBuilder(exe.toString(), "--list-devices").redirectErrorStream(true);
+        builder.directory(exe.getParent().toFile());
+        LibraryPath.add(builder.environment(), exe.getParent());
+        WindowsVulkanDrivers.configure(builder.environment());
+        Path output = Files.createTempFile("llama-devices-", ".log");
+        Process process = null;
+        try {
+            process = builder.redirectOutput(output.toFile()).start();
+            if (!process.waitFor(20, TimeUnit.SECONDS)) {
+                throw new ImageServiceException("Listing llama.cpp GPU devices timed out");
+            }
+            String text = Files.readString(output, StandardCharsets.UTF_8);
+            if (process.exitValue() != 0) {
+                throw new ImageServiceException("Could not list llama.cpp GPU devices: " + text.trim());
+            }
+            return selectedDevice(parseDevices(text), settings == null ? "" : settings.sdCppDeviceDescription());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("Cancelled");
+        } finally {
+            if (process != null && process.isAlive()) {
+                kill(process);
+            }
+            Files.deleteIfExists(output);
+        }
     }
 
     /** Builds the OpenAI-style chat completion body; thinking stays off for models that support it. */
@@ -227,17 +295,24 @@ public class LlamaCppEngine {
         Path work = null;
         Process process = null;
         try {
+            boolean gpu = gpuRequested.getAsBoolean()
+                    || (customExecutable() == null && LlamaCppPlatform.current(false)
+                            .map(LlamaCppPlatform::gpu).orElse(false));
+            String device = gpu ? gpuDevice(exe) : "";
             work = Files.createTempDirectory("llama-ocr-");
             Path log = work.resolve("server.log");
             int port = freePort();
             int threads = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
             List<String> command = new ArrayList<>(List.of(exe.toString()));
-            command.addAll(serverArguments(request, port, threads));
+            command.addAll(serverArguments(request, port, threads, gpu, device));
             LOG.info("Running {}", String.join(" ", command));
             ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true)
                     .redirectOutput(log.toFile());
             builder.directory(exe.getParent().toFile());
             LibraryPath.add(builder.environment(), exe.getParent());
+            if (gpu) {
+                WindowsVulkanDrivers.configure(builder.environment());
+            }
             process = builder.start();
             String base = "http://127.0.0.1:" + port;
             progress.update("Loading the OCR model", -1);

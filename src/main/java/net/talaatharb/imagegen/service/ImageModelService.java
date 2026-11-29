@@ -20,6 +20,15 @@ public interface ImageModelService extends AutoCloseable {
     /** True when every file needed to run the model is in the local cache. */
     boolean isInstalled();
 
+    /** True when the model files are present, regardless of the currently selected runtime. */
+    default boolean isModelInstalled() {
+        return isInstalled();
+    }
+
+    /** Installs only the selected runtime, without downloading model files. */
+    default void installRuntime(ProgressListener progress) throws IOException {
+    }
+
     /** Downloads any missing model files. Safe to call repeatedly. */
     void install(ProgressListener progress) throws IOException;
 
