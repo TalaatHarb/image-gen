@@ -52,6 +52,7 @@ class ImageGenerationMcpServerTest {
     private final FakeModel other = new FakeModel("other");
     private final FakeEditor editor = new FakeEditor();
     private final FakeUpscaler upscaler = new FakeUpscaler();
+    private final FakeOcr ocr = new FakeOcr();
     private AppSettings settings;
     private ImageGenerationMcpServer server;
     private CompletableFuture<?> pending;
@@ -81,7 +82,7 @@ class ImageGenerationMcpServerTest {
         try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             settings.setMcpConfiguration(socket.getLocalPort(), settings.mcpModel());
         }
-        server = new ImageGenerationMcpServer(settings, List.of(lcm, other), runner, List.of(editor), List.of(upscaler));
+        server = new ImageGenerationMcpServer(settings, List.of(lcm, other), runner, List.of(editor), List.of(upscaler), List.of(ocr));
         assertFalse(server.isRunning());
         server.start();
     }
@@ -122,7 +123,7 @@ class ImageGenerationMcpServerTest {
         assertEquals(202, send(post("""
                 {"jsonrpc":"2.0","method":"notifications/initialized"}
                 """)).statusCode());
-        assertEquals(4, rpc("tools/list", "{}").path("result").path("tools").size());
+        assertEquals(5, rpc("tools/list", "{}").path("result").path("tools").size());
         JsonNode listed = rpc("tools/call", """
                 {"name":"list_models","arguments":{}}
                 """).path("result");
@@ -155,7 +156,7 @@ class ImageGenerationMcpServerTest {
         settings.setMcpConfiguration(settings.mcpPort(), "other");
         AppSettings reloaded = new AppSettings(dir.resolve("settings.properties"));
         assertEquals("other", reloaded.mcpModel());
-        server = new ImageGenerationMcpServer(reloaded, List.of(lcm, other), runner, List.of(editor), List.of(upscaler));
+        server = new ImageGenerationMcpServer(reloaded, List.of(lcm, other), runner, List.of(editor), List.of(upscaler), List.of(ocr));
         assertFalse(server.isRunning());
         server.start();
         rpc("tools/call", """
@@ -292,6 +293,15 @@ class ImageGenerationMcpServerTest {
         assertEquals(128, upscaler.tile);
         assertEquals(256, json.readTree(upscaled.path("content").get(0).path("text").asText()).path("width").asInt());
         assertEquals("image/png", upscaled.path("content").get(1).path("mimeType").asText());
+        JsonNode read = rpc("tools/call", """
+                {"name":"ocr_image","arguments":{"image":"%s","model":"default"}}
+                """.formatted(image)).path("result");
+        assertFalse(read.path("isError").asBoolean(), read.toString());
+        assertEquals("hello 64", read.path("content").get(0).path("text").asText());
+        assertEquals(-32602, rpc("tools/call", "{\"name\":\"ocr_image\",\"arguments\":{}}")
+                .path("error").path("code").asInt());
+        assertEquals("fake-ocr", rpc("tools/call", "{\"name\":\"list_models\"}").path("result").path("content")
+                .get(0).path("text").asText().contains("fake-ocr") ? "fake-ocr" : "missing");
     }
 
     @Test
@@ -335,6 +345,18 @@ class ImageGenerationMcpServerTest {
                 ProgressListener progress, PreviewListener preview) {
             last = request;
             return new GeneratedImage(request.image(), id(), request.generation().withSeed(42), Duration.ofMillis(1));
+        }
+    }
+
+    private static final class FakeOcr implements net.talaatharb.imagegen.service.OcrService {
+        @Override public String id() { return "fake-ocr"; }
+        @Override public String displayName() { return id(); }
+        @Override public String description() { return "test"; }
+        @Override public boolean isInstalled() { return true; }
+        @Override public void install(ProgressListener progress) { fail("Must not download"); }
+        @Override public net.talaatharb.imagegen.service.OcrResult recognize(BufferedImage image,
+                ProgressListener progress) {
+            return new net.talaatharb.imagegen.service.OcrResult("hello " + image.getWidth(), id(), Duration.ofMillis(1));
         }
     }
 

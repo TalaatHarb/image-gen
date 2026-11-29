@@ -9,6 +9,7 @@ A JavaFX desktop app for local, offline image generation with models that run on
 | Image Generation | `ImageGenerationService` | `SdCppImageGenerationService` (stable-diffusion.cpp), `OnnxImageGenerationService` (ONNX Runtime) |
 | Image Editing | `ImageEditingService` | `SdCppImageEditingService` (SD 1.5 img2img/inpainting, FLUX.2 Klein instruction editing) |
 | Upscaling | `ImageUpscalingService` | `SdCppUpscalingService` (Real-ESRGAN 4x) |
+| OCR | `OcrService` | `LlamaCppOcrService` (llama.cpp vision-language models) |
 
 The tab shows a live preview while sampling. Finished images can be saved as PNG, copied to the clipboard, or regenerated with the same seed, and earlier results stay in a history strip.
 
@@ -144,6 +145,7 @@ Connect an MCP client using its Streamable HTTP URL setting. Available tools:
 | `generate_image` | Required `prompt`; optional `model`, `negative_prompt`, `width`, `height`, `steps`, `guidance_scale`, `seed` | Base64 PNG image content plus model, dimensions, elapsed time and the actual seed |
 | `edit_image` | Required base64 `image` and `prompt`; `mask` required for inpainting; optional `mode`, `model`, `strength` and generation settings | Edited PNG and generation metadata |
 | `upscale_image` | Required base64 `image`; optional `model`, `tile_size` | 4x PNG with dimensions, scale and elapsed time |
+| `ocr_image` | Required base64 `image`; optional `model` | Recognized text, then a JSON block with model, characters and elapsed time |
 
 Omitted generation settings use the chosen model's defaults; `seed` defaults to `-1`
 (random). Optional values may also be null, empty/whitespace, or `"default"` (case-insensitive).
@@ -195,6 +197,21 @@ allow enough time for CPU inference, which can take minutes.
 | `imagegen.sdcpp.path` | downloaded release | Path to your own `sd-cli` executable (for example a CUDA build) |
 | `imagegen.hf.endpoint` | `https://huggingface.co` | Hugging Face mirror |
 | `imagegen.integration` | `false` | Enables the model integration tests |
+
+## OCR
+
+The OCR tab reads text from an image with a vision-language model served by [llama.cpp](https://github.com/ggml-org/llama.cpp)
+(prebuilt `llama-server`, pinned release, downloaded once; the GPU switch selects the Vulkan build). Each run starts a
+localhost-only server, sends one request and stops it, so no memory is held between runs. The same models are
+available to MCP clients through `ocr_image` (the default model is set in MCP settings).
+
+| Model | Download | Notes |
+| --- | --- | --- |
+| SmolVLM 500M (`smolvlm-500m`) | ~0.55 GB | Apache 2.0; fast, plain text, weaker on dense pages |
+| [OCRia-1](https://huggingface.co/llamaindex/OCRia-1-GGUF) 4B Q8_0 (`ocria-1-q8`) | ~6 GB | Best quality, Markdown output; about 8 GB RAM and minutes per page on a CPU. Read the OCRia license before commercial use |
+
+OCRia-nano-1 is a set of ONNX models with a custom detection/recognition pipeline rather than a GGUF model, so it is not
+included yet. These OCR models and downloads were not run end to end in CI.
 
 ## Editing and upscaling
 

@@ -117,6 +117,18 @@ public class AppSettings {
         save();
     }
 
+    public synchronized String mcpOcrModel() {
+        return properties.getProperty("mcp.ocr.model", "smolvlm-500m");
+    }
+
+    public synchronized void setMcpOcrModel(String model) {
+        if (model == null || model.isBlank()) {
+            throw new IllegalArgumentException("Choose an OCR model");
+        }
+        properties.setProperty("mcp.ocr.model", model);
+        save();
+    }
+
     public synchronized void setMcpConfiguration(int port, String model) {
         if (port < 1 || port > 65535 || model == null || model.isBlank()) {
             throw new IllegalArgumentException("Choose a model and a port between 1 and 65535");
