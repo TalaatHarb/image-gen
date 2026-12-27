@@ -312,6 +312,64 @@ To add a new image task, add a service interface in `service/`, an FXML tab plus
 
 ## Roadmap (future work)
 
+### Proposed image and video tools
+
+These are candidates, not implemented features. Before integration, verify model and runtime
+availability, licenses, hardware requirements, and compatibility with the app's local,
+offline workflow and supported platforms. The proposed priority is:
+
+1. [ ] **BEN3 background removal.** Add a background-removal service, tab and MCP tool,
+   starting with transparent PNG output. Explore transparent WebM with audio separately:
+   video handling and export need a new pipeline.
+2. [ ] **Ideogram 4.6 generation and editing.** Evaluate a compatible local backend, then
+   add generation and multi-step editing to the existing model selectors. Investigate
+   snapback support for preserving unchanged pixels.
+3. [ ] **MOSS-Image editing.** Evaluate the community editing LoRA and backend support;
+   if suitable, offer instruction editing through the existing editing service.
+4. [ ] **BiRefNet V2.** Offer a high-detail still-image cutout option in the
+   background-removal tab after validating a compatible runtime.
+5. [ ] **Ming-Image 0.2 Design-Layer.** Add a layer-separation workflow with its
+   dedicated text encoder, layer-aware results and PNG/PSD export.
+6. [ ] **AlphaAnything.** Explore RGBA generation once a compatible model and backend
+   can retain and export soft transparency.
+7. [ ] **LoRA training.** Start with an offline guide or external workflow for AI Toolkit,
+   SimpleTuner or ZenTrainer; consider app integration after model import and training
+   resource controls are available.
+8. [ ] **LTX Alpha Gen.** Defer video matting until the app has a suitable LTX video
+   pipeline, temporal preview and transparent video export.
+
+Reuse the existing model cache, download confirmation, GPU settings, shared worker and
+cancellation patterns where applicable. New service interfaces and MCP tools should be
+added as each task requires them; large video and layered outputs will need their own
+resource limits and transport design.
+
+### Proposed texture creation and face motion capture
+
+These are separate future features; evaluate local runtime support, model and dependency
+licenses, hardware requirements and output interoperability before choosing a backend.
+
+- [ ] **PBR texture creation.** Start by evaluating lightweight image-to-material
+  workflows, including [Materialize](https://github.com/BoundingBoxSoftware/Materialize)
+  (GPL-3.0; review integration implications). Plan multi-map export, a material preview,
+  tiling controls and normal-map conventions.
+- [ ] **Comfy Tatami.** Evaluate as an optional higher-quality PBR backend for base color,
+  normal, height, roughness and ambient occlusion maps from a surface image or prompt.
+  Its [ComfyUI workflow](https://docs.comfy.org/tutorials/3d/comfy-tatami) requires a
+  separate compatible runtime and large downloads; text-to-material requires additional
+  models. Verify hardware needs, licenses and performance before integration.
+- [ ] **Face motion capture.** Evaluate
+  [MediaPipe Face Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker)
+  for video or webcam landmarks, head transforms and expression coefficients, and
+  [OpenSeeFace](https://github.com/emilianavt/OpenSeeFace) as an alternative. Define
+  timestamped motion export, rig mapping and retargeting, and local video privacy and
+  storage behavior.
+- [ ] **Google GNM.** Evaluate [GNM Head Prediction](https://github.com/google/GNM/blob/main/gnm/prediction/README.md)
+  as a later offline face-capture option for detailed 3D fitting and OpenXR blendshapes.
+  It requires a separate Python environment and video dependencies; benchmark processing
+  time and hardware use, and account for destination-specific rig retargeting.
+
+### Other planned improvements
+
 - [ ] **Editing improvements.** Support crop/fit preprocessing and add FLUX.1 Kontext models.
 - [ ] **More upscalers.** Add small ONNX upscalers, alternative scale factors and configurable output limits.
 - [ ] **Würstchen v2 / Stable Cascade (Stage B/C).** Not implemented:
