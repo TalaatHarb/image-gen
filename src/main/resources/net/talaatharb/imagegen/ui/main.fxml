@@ -24,6 +24,8 @@
                 <Tab fx:id="editingTab" text="Image Editing"/>
                 <Tab fx:id="upscalingTab" text="Upscaling"/>
                 <Tab fx:id="ocrTab" text="OCR"/>
+                <Tab fx:id="backgroundRemovalTab" text="Background Removal"/>
+                <Tab fx:id="pbrTab" text="PBR Textures"/>
             </tabs>
         </TabPane>
     </center>

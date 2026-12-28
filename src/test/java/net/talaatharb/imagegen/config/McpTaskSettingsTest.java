@@ -29,4 +29,21 @@ class McpTaskSettingsTest {
                         "realesrgan-x4plus", 65));
         assertEquals(64, new AppSettings(file).mcpUpscalingTileSize());
     }
+
+    @Test
+    void defaultsAndPersistsBackgroundRemovalAndPbrModels() {
+        Path file = dir.resolve("settings.properties");
+        AppSettings settings = new AppSettings(file);
+        assertEquals("ben3", settings.mcpBackgroundRemovalModel());
+        assertEquals("pbrify-remix", settings.mcpPbrModel());
+        settings.setMcpBackgroundRemovalModel("ben3-alt");
+        settings.setMcpPbrModel("pbr-alt");
+        AppSettings reloaded = new AppSettings(file);
+        assertEquals("ben3-alt", reloaded.mcpBackgroundRemovalModel());
+        assertEquals("pbr-alt", reloaded.mcpPbrModel());
+        assertThrows(IllegalArgumentException.class, () -> settings.setMcpBackgroundRemovalModel(" "));
+        assertThrows(IllegalArgumentException.class, () -> settings.setMcpPbrModel(null));
+        assertEquals("ben3-alt", new AppSettings(file).mcpBackgroundRemovalModel());
+        assertEquals("pbr-alt", new AppSettings(file).mcpPbrModel());
+    }
 }

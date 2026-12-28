@@ -109,8 +109,14 @@ class ImageTasksMcpIntegrationTest {
                 stage.setScene(new Scene(loaded, 1280, 820));
                 stage.show();
                 var tabs = (TabPane) loaded.lookup("#taskTabs");
-                assertEquals(List.of("Image Generation", "Image Editing", "Upscaling"),
-                        tabs.getTabs().stream().map(Tab::getText).toList());
+                assertEquals(List.of("Image Generation", "Image Editing", "Upscaling", "OCR", "Background Removal",
+                        "PBR Textures"), tabs.getTabs().stream().map(Tab::getText).toList());
+                var removePane = (BackgroundRemovalPane) tabs.getTabs().get(4).getContent();
+                assertEquals("ben3", ((BackgroundRemovalService) ((ComboBox<?>) removePane.lookup("#removeBgModel"))
+                        .getValue()).id());
+                var pbrPane = (PbrTexturePane) tabs.getTabs().get(5).getContent();
+                assertEquals("pbrify-remix", ((PbrTextureService) ((ComboBox<?>) pbrPane.lookup("#pbrModel"))
+                        .getValue()).id());
                 var editor = (ImageEditingPane) tabs.getTabs().get(1).getContent();
                 @SuppressWarnings("unchecked")
                 var mode = (ComboBox<ImageEditingRequest.Mode>) editor.lookup("#editMode");

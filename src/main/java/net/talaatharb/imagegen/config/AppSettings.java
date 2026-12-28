@@ -129,6 +129,30 @@ public class AppSettings {
         save();
     }
 
+    public synchronized String mcpBackgroundRemovalModel() {
+        return properties.getProperty("mcp.removebg.model", "ben3");
+    }
+
+    public synchronized void setMcpBackgroundRemovalModel(String model) {
+        if (model == null || model.isBlank()) {
+            throw new IllegalArgumentException("Choose a background removal model");
+        }
+        properties.setProperty("mcp.removebg.model", model);
+        save();
+    }
+
+    public synchronized String mcpPbrModel() {
+        return properties.getProperty("mcp.pbr.model", "pbrify-remix");
+    }
+
+    public synchronized void setMcpPbrModel(String model) {
+        if (model == null || model.isBlank()) {
+            throw new IllegalArgumentException("Choose a PBR texture model");
+        }
+        properties.setProperty("mcp.pbr.model", model);
+        save();
+    }
+
     public synchronized void setMcpConfiguration(int port, String model) {
         if (port < 1 || port > 65535 || model == null || model.isBlank()) {
             throw new IllegalArgumentException("Choose a model and a port between 1 and 65535");

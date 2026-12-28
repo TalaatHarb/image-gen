@@ -8,8 +8,10 @@ import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
 import com.google.inject.Singleton;
 
+import net.talaatharb.imagegen.generation.onnx.Ben3OnnxBackgroundRemovalService;
 import net.talaatharb.imagegen.generation.onnx.OnnxImageGenerationService;
 import net.talaatharb.imagegen.generation.onnx.OnnxModels;
+import net.talaatharb.imagegen.generation.onnx.OnnxPbrTextureService;
 import net.talaatharb.imagegen.generation.sdcpp.SdCppEngine;
 import net.talaatharb.imagegen.generation.sdcpp.SdCppImageGenerationService;
 import net.talaatharb.imagegen.generation.sdcpp.SdCppModel;
@@ -17,10 +19,12 @@ import net.talaatharb.imagegen.generation.sdcpp.SdCppModels;
 import net.talaatharb.imagegen.model.GpuRuntime;
 import net.talaatharb.imagegen.model.HuggingFaceDownloader;
 import net.talaatharb.imagegen.model.ModelStore;
+import net.talaatharb.imagegen.service.BackgroundRemovalService;
 import net.talaatharb.imagegen.service.ImageGenerationService;
 import net.talaatharb.imagegen.service.ImageEditingService;
 import net.talaatharb.imagegen.service.ImageUpscalingService;
 import net.talaatharb.imagegen.service.OcrService;
+import net.talaatharb.imagegen.service.PbrTextureService;
 import net.talaatharb.imagegen.generation.llamacpp.LlamaCppEngine;
 import net.talaatharb.imagegen.generation.llamacpp.LlamaCppOcrModel;
 import net.talaatharb.imagegen.generation.llamacpp.LlamaCppOcrService;
@@ -99,5 +103,15 @@ public class AppModule extends AbstractModule {
                         "RealESRGAN_x4plus.pth", 67_040_989, engine, store, downloader),
                 new SdCppUpscalingService("realesrgan-anime-6b", "Real-ESRGAN x4plus anime 6B (small)",
                         "RealESRGAN_x4plus_anime_6B.pth", 17_938_799, engine, store, downloader));
+    }
+
+    @Provides @Singleton
+    List<BackgroundRemovalService> backgroundRemovalServices(ModelStore store, HuggingFaceDownloader downloader) {
+        return List.of(new Ben3OnnxBackgroundRemovalService(store, downloader));
+    }
+
+    @Provides @Singleton
+    List<PbrTextureService> pbrTextureServices(ModelStore store, HuggingFaceDownloader downloader) {
+        return List.of(new OnnxPbrTextureService(store, downloader));
     }
 }

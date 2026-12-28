@@ -31,6 +31,8 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import net.talaatharb.imagegen.config.AppSettings;
+import net.talaatharb.imagegen.service.BackgroundRemovalResult;
+import net.talaatharb.imagegen.service.BackgroundRemovalService;
 import net.talaatharb.imagegen.service.GeneratedImage;
 import net.talaatharb.imagegen.service.GenerationDefaults;
 import net.talaatharb.imagegen.service.ImageGenerationRequest;
@@ -40,6 +42,8 @@ import net.talaatharb.imagegen.service.ImageEditingRequest;
 import net.talaatharb.imagegen.service.ImageEditingService;
 import net.talaatharb.imagegen.service.ImageUpscalingService;
 import net.talaatharb.imagegen.service.OcrService;
+import net.talaatharb.imagegen.service.PbrTextureResult;
+import net.talaatharb.imagegen.service.PbrTextureService;
 import net.talaatharb.imagegen.image.ImageInputs;
 import java.awt.image.BufferedImage;
 import net.talaatharb.imagegen.ui.TaskRunner;
@@ -61,19 +65,29 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
     private final List<ImageEditingService> editors;
     private final List<ImageUpscalingService> upscalers;
     private final List<OcrService> ocrServices;
+    private final List<BackgroundRemovalService> backgroundRemovers;
+    private final List<PbrTextureService> pbrServices;
     private HttpServer server;
     private ExecutorService executor;
     private String defaultModel;
 
     public ImageGenerationMcpServer(AppSettings settings, List<ImageGenerationService> models, TaskRunner runner,
             List<ImageEditingService> editors, List<ImageUpscalingService> upscalers) {
-        this(settings, models, runner, editors, upscalers, List.of());
+        this(settings, models, runner, editors, upscalers, List.of(), List.of(), List.of());
+    }
+
+    public ImageGenerationMcpServer(AppSettings settings, List<ImageGenerationService> models, TaskRunner runner,
+            List<ImageEditingService> editors, List<ImageUpscalingService> upscalers, List<OcrService> ocrServices) {
+        this(settings, models, runner, editors, upscalers, ocrServices, List.of(), List.of());
     }
 
     @Inject
     public ImageGenerationMcpServer(AppSettings settings, List<ImageGenerationService> models, TaskRunner runner,
-            List<ImageEditingService> editors, List<ImageUpscalingService> upscalers, List<OcrService> ocrServices) {
+            List<ImageEditingService> editors, List<ImageUpscalingService> upscalers, List<OcrService> ocrServices,
+            List<BackgroundRemovalService> backgroundRemovers, List<PbrTextureService> pbrServices) {
         this.ocrServices = ocrServices;
+        this.backgroundRemovers = backgroundRemovers;
+        this.pbrServices = pbrServices;
         this.settings = settings;
         this.models = models;
         this.runner = runner;
@@ -179,7 +193,8 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
             }
             JsonNode id = request.get("id");
             boolean imageTool = "tools/call".equals(request.path("method").asText())
-                    && Set.of("edit_image", "upscale_image", "ocr_image").contains(request.path("params").path("name").asText());
+                    && Set.of("edit_image", "upscale_image", "ocr_image", "remove_background", "create_pbr_maps")
+                            .contains(request.path("params").path("name").asText());
             if (!imageTool && body.length > MAX_BODY) {
                 send(exchange, 413, Map.of("error", "Non-image requests must fit within 64 KiB"));
                 return;
@@ -244,7 +259,25 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
                             "inputSchema", Map.of("type", "object", "required", List.of("image"),
                                     "properties", Map.of("image", imageSchema(), "model",
                                             Map.of("type", List.of("string", "null"), "default", settings.mcpOcrModel(),
-                                                    "description", "OCR model ID or name; empty, null or 'default' uses the configured default"))))));
+                                                    "description", "OCR model ID or name; empty, null or 'default' uses the configured default")))),
+                    Map.of("name", "remove_background", "description",
+                            "Remove the background from a base64 PNG/JPEG locally and return a transparent PNG. "
+                                    + "Download the model in the app first; see list_models.",
+                            "inputSchema", Map.of("type", "object", "required", List.of("image"),
+                                    "properties", Map.of("image", imageSchema(), "model",
+                                            Map.of("type", List.of("string", "null"),
+                                                    "default", settings.mcpBackgroundRemovalModel(),
+                                                    "description", "Background removal model ID or name; empty, null or "
+                                                            + "'default' uses the configured default")))),
+                    Map.of("name", "create_pbr_maps", "description",
+                            "Create PBR material maps from a base64 PNG/JPEG surface image: base color, tangent-space "
+                                    + "normal (OpenGL, +Y up), roughness and height PNGs. Returns four images. "
+                                    + "Download the model in the app first; see list_models.",
+                            "inputSchema", Map.of("type", "object", "required", List.of("image"),
+                                    "properties", Map.of("image", imageSchema(), "model",
+                                            Map.of("type", List.of("string", "null"), "default", settings.mcpPbrModel(),
+                                                    "description", "PBR texture model ID or name; empty, null or "
+                                                            + "'default' uses the configured default"))))));
             case "tools/call" -> call(params);
             default -> throw new UnknownMethodException("Unknown method: " + method);
         };
@@ -312,10 +345,16 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
                             "installed", m.isInstalled(), "scale", m.scale())).toList(),
                     "ocr", ocrServices.stream().map(m -> Map.of("id", m.id(), "name", m.displayName(),
                             "installed", m.isInstalled())).toList(),
+                    "background_removal", backgroundRemovers.stream().map(m -> Map.of("id", m.id(),
+                            "name", m.displayName(), "installed", m.isInstalled())).toList(),
+                    "pbr", pbrServices.stream().map(m -> Map.of("id", m.id(), "name", m.displayName(),
+                            "installed", m.isInstalled())).toList(),
                     "task_defaults", Map.of("ocr_model", settings.mcpOcrModel(), "edit_model", settings.mcpEditingModel(),
                             "instruction_model", settings.mcpInstructionModel(), "edit_mode", settings.mcpEditingMode(),
                             "strength", settings.mcpEditingStrength(), "upscale_model", settings.mcpUpscalingModel(),
-                            "tile_size", settings.mcpUpscalingTileSize()))), false);
+                            "tile_size", settings.mcpUpscalingTileSize(),
+                            "background_removal_model", settings.mcpBackgroundRemovalModel(),
+                            "pbr_model", settings.mcpPbrModel()))), false);
         }
         if (!args.isObject()) {
             throw new IllegalArgumentException("arguments must be an object containing a prompt");
@@ -328,6 +367,12 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
         }
         if ("ocr_image".equals(name)) {
             return ocr(args);
+        }
+        if ("remove_background".equals(name)) {
+            return removeBackground(args);
+        }
+        if ("create_pbr_maps".equals(name)) {
+            return createPbrMaps(args);
         }
         if (!"generate_image".equals(name)) {
             throw new IllegalArgumentException("Unknown tool: " + name);
@@ -557,6 +602,116 @@ public final class ImageGenerationMcpServer implements AutoCloseable {
             LOG.warn("MCP OCR failed", e.getCause());
             return textResult(e.getCause().getMessage() == null ? "OCR failed" : e.getCause().getMessage(), true);
         }
+    }
+
+    private Object removeBackground(JsonNode args) throws IOException {
+        LOG.info("Received MCP remove_background call");
+        List<String> warnings = new ArrayList<>();
+        ignoreExtra(args, Set.of("image", "model"), warnings);
+        if (backgroundRemovers.isEmpty()) {
+            throw new IllegalStateException("No background removal models are available");
+        }
+        String fallback = backgroundRemovers.stream()
+                .anyMatch(m -> m.id().equals(settings.mcpBackgroundRemovalModel()))
+                ? settings.mcpBackgroundRemovalModel() : backgroundRemovers.get(0).id();
+        BackgroundRemovalService service = chooseModel(args, backgroundRemovers, fallback, warnings);
+        BufferedImage image = inputImage(args, "image");
+        LOG.info("MCP remove_background requested: model={}, input={}x{}, corrections={}",
+                service.id(), image.getWidth(), image.getHeight(), warnings.size());
+        var job = runner.submitRemote("MCP background removal: " + service.displayName(), progress -> {
+            requireInstalled(service, progress);
+            return service.removeBackground(image, progress);
+        });
+        try {
+            BackgroundRemovalResult result = job.get();
+            LOG.info("MCP remove_background completed: model={}, size={}x{}, elapsedMs={}", result.modelId(),
+                    result.image().getWidth(), result.image().getHeight(), result.elapsed().toMillis());
+            return Map.of("isError", false, "content", List.of(
+                    Map.of("type", "text", "text", json.writeValueAsString(Map.of(
+                            "model", result.modelId(), "width", result.image().getWidth(),
+                            "height", result.image().getHeight(), "elapsed_ms", result.elapsed().toMillis(),
+                            "warnings", warnings))),
+                    imageContent(result.image())));
+        } catch (InterruptedException e) {
+            job.cancel(true);
+            Thread.currentThread().interrupt();
+            LOG.info("MCP remove_background cancelled because the server stopped");
+            return textResult("Background removal cancelled", true);
+        } catch (CancellationException e) {
+            LOG.info("MCP remove_background cancelled");
+            return textResult("Background removal cancelled", true);
+        } catch (ExecutionException e) {
+            LOG.warn("MCP background removal failed", e.getCause());
+            return textResult(e.getCause().getMessage() == null ? "Background removal failed"
+                    : e.getCause().getMessage(), true);
+        }
+    }
+
+    private Object createPbrMaps(JsonNode args) throws IOException {
+        LOG.info("Received MCP create_pbr_maps call");
+        List<String> warnings = new ArrayList<>();
+        ignoreExtra(args, Set.of("image", "model"), warnings);
+        if (pbrServices.isEmpty()) {
+            throw new IllegalStateException("No PBR texture models are available");
+        }
+        String fallback = pbrServices.stream().anyMatch(m -> m.id().equals(settings.mcpPbrModel()))
+                ? settings.mcpPbrModel() : pbrServices.get(0).id();
+        PbrTextureService service = chooseModel(args, pbrServices, fallback, warnings);
+        BufferedImage image = inputImage(args, "image");
+        LOG.info("MCP create_pbr_maps requested: model={}, input={}x{}, corrections={}",
+                service.id(), image.getWidth(), image.getHeight(), warnings.size());
+        var job = runner.submitRemote("MCP PBR maps: " + service.displayName(), progress -> {
+            requireInstalled(service, progress);
+            return service.createPbrMaps(image, progress);
+        });
+        try {
+            PbrTextureResult result = job.get();
+            LOG.info("MCP create_pbr_maps completed: model={}, size={}x{}, elapsedMs={}", result.modelId(),
+                    result.baseColor().getWidth(), result.baseColor().getHeight(), result.elapsed().toMillis());
+            Map<String, Object> metadata = new java.util.LinkedHashMap<>();
+            metadata.put("model", result.modelId());
+            metadata.put("width", result.baseColor().getWidth());
+            metadata.put("height", result.baseColor().getHeight());
+            metadata.put("elapsed_ms", result.elapsed().toMillis());
+            metadata.put("normal_convention", "OpenGL (+Y up)");
+            metadata.put("maps", List.of(
+                    Map.of("name", "base_color", "width", result.baseColor().getWidth(),
+                            "height", result.baseColor().getHeight()),
+                    Map.of("name", "normal", "width", result.normal().getWidth(),
+                            "height", result.normal().getHeight()),
+                    Map.of("name", "roughness", "width", result.roughness().getWidth(),
+                            "height", result.roughness().getHeight()),
+                    Map.of("name", "height", "width", result.height().getWidth(),
+                            "height", result.height().getHeight())));
+            metadata.put("warnings", warnings);
+            return Map.of("isError", false, "content", List.of(
+                    Map.of("type", "text", "text", json.writeValueAsString(metadata)),
+                    imageContent(result.baseColor()),
+                    imageContent(result.normal()),
+                    imageContent(result.roughness()),
+                    imageContent(result.height())));
+        } catch (InterruptedException e) {
+            job.cancel(true);
+            Thread.currentThread().interrupt();
+            LOG.info("MCP create_pbr_maps cancelled because the server stopped");
+            return textResult("PBR map creation cancelled", true);
+        } catch (CancellationException e) {
+            LOG.info("MCP create_pbr_maps cancelled");
+            return textResult("PBR map creation cancelled", true);
+        } catch (ExecutionException e) {
+            LOG.warn("MCP PBR map creation failed", e.getCause());
+            return textResult(e.getCause().getMessage() == null ? "PBR map creation failed"
+                    : e.getCause().getMessage(), true);
+        }
+    }
+
+    private static Map<String, Object> imageContent(BufferedImage image) throws IOException {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        if (!ImageIO.write(image, "png", png)) {
+            throw new IOException("No PNG encoder available");
+        }
+        return Map.of("type", "image", "mimeType", "image/png",
+                "data", Base64.getEncoder().encodeToString(png.toByteArray()));
     }
 
     private static void ignoreExtra(JsonNode args, Set<String> allowed, List<String> warnings) {

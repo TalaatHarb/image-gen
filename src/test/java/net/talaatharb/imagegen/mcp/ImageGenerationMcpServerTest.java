@@ -53,6 +53,8 @@ class ImageGenerationMcpServerTest {
     private final FakeEditor editor = new FakeEditor();
     private final FakeUpscaler upscaler = new FakeUpscaler();
     private final FakeOcr ocr = new FakeOcr();
+    private final FakeRemover remover = new FakeRemover();
+    private final FakePbr pbr = new FakePbr();
     private AppSettings settings;
     private ImageGenerationMcpServer server;
     private CompletableFuture<?> pending;
@@ -82,7 +84,8 @@ class ImageGenerationMcpServerTest {
         try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             settings.setMcpConfiguration(socket.getLocalPort(), settings.mcpModel());
         }
-        server = new ImageGenerationMcpServer(settings, List.of(lcm, other), runner, List.of(editor), List.of(upscaler), List.of(ocr));
+        server = new ImageGenerationMcpServer(settings, List.of(lcm, other), runner, List.of(editor), List.of(upscaler),
+                List.of(ocr), List.of(remover), List.of(pbr));
         assertFalse(server.isRunning());
         server.start();
     }
@@ -123,13 +126,21 @@ class ImageGenerationMcpServerTest {
         assertEquals(202, send(post("""
                 {"jsonrpc":"2.0","method":"notifications/initialized"}
                 """)).statusCode());
-        assertEquals(5, rpc("tools/list", "{}").path("result").path("tools").size());
+        JsonNode tools = rpc("tools/list", "{}").path("result").path("tools");
+        assertEquals(7, tools.size());
+        List<String> names = new java.util.ArrayList<>();
+        tools.forEach(tool -> names.add(tool.path("name").asText()));
+        assertTrue(names.containsAll(List.of("remove_background", "create_pbr_maps")), names.toString());
         JsonNode listed = rpc("tools/call", """
                 {"name":"list_models","arguments":{}}
                 """).path("result");
         JsonNode models = json.readTree(listed.path("content").get(0).path("text").asText());
         assertEquals("sd15-lcm", models.path("default_model").asText());
         assertEquals(2, models.path("models").size());
+        assertEquals("fake-removebg", models.path("background_removal").get(0).path("id").asText());
+        assertEquals("fake-pbr", models.path("pbr").get(0).path("id").asText());
+        assertEquals("ben3", models.path("task_defaults").path("background_removal_model").asText());
+        assertEquals("pbrify-remix", models.path("task_defaults").path("pbr_model").asText());
     }
 
     @Test
@@ -156,7 +167,8 @@ class ImageGenerationMcpServerTest {
         settings.setMcpConfiguration(settings.mcpPort(), "other");
         AppSettings reloaded = new AppSettings(dir.resolve("settings.properties"));
         assertEquals("other", reloaded.mcpModel());
-        server = new ImageGenerationMcpServer(reloaded, List.of(lcm, other), runner, List.of(editor), List.of(upscaler), List.of(ocr));
+        server = new ImageGenerationMcpServer(reloaded, List.of(lcm, other), runner, List.of(editor), List.of(upscaler),
+                List.of(ocr), List.of(remover), List.of(pbr));
         assertFalse(server.isRunning());
         server.start();
         rpc("tools/call", """
@@ -345,6 +357,74 @@ class ImageGenerationMcpServerTest {
         assertNotNull(editor.last.mask());
     }
 
+    @Test
+    void removesBackgroundAndCreatesPbrMapsWithWarnings() throws Exception {
+        String image = encodedImage(64, 48);
+        JsonNode removed = rpc("tools/call", """
+                {"name":"remove_background","arguments":{"image":"%s","model":"default","extra":true}}
+                """.formatted(image)).path("result");
+        assertFalse(removed.path("isError").asBoolean(), removed.toString());
+        JsonNode removeMeta = json.readTree(removed.path("content").get(0).path("text").asText());
+        assertEquals("fake-removebg", removeMeta.path("model").asText());
+        assertEquals(64, removeMeta.path("width").asInt());
+        assertEquals(48, removeMeta.path("height").asInt());
+        assertEquals(1, removeMeta.path("warnings").size());
+        assertEquals(2, removed.path("content").size());
+        assertEquals("image/png", removed.path("content").get(1).path("mimeType").asText());
+        BufferedImage cutout = ImageIO.read(new ByteArrayInputStream(
+                Base64.getDecoder().decode(removed.path("content").get(1).path("data").asText())));
+        assertTrue(cutout.getColorModel().hasAlpha());
+        assertEquals(128, (cutout.getRGB(0, 0) >>> 24) & 255);
+
+        JsonNode mapped = rpc("tools/call", """
+                {"name":"create_pbr_maps","arguments":{"image":"%s","model":"unknown","extra":true}}
+                """.formatted(image)).path("result");
+        assertFalse(mapped.path("isError").asBoolean(), mapped.toString());
+        JsonNode pbrMeta = json.readTree(mapped.path("content").get(0).path("text").asText());
+        assertEquals("fake-pbr", pbrMeta.path("model").asText());
+        assertEquals(64, pbrMeta.path("width").asInt());
+        assertEquals(48, pbrMeta.path("height").asInt());
+        assertEquals("OpenGL (+Y up)", pbrMeta.path("normal_convention").asText());
+        assertEquals(4, pbrMeta.path("maps").size());
+        assertEquals("base_color", pbrMeta.path("maps").get(0).path("name").asText());
+        assertEquals("height", pbrMeta.path("maps").get(3).path("name").asText());
+        assertEquals(2, pbrMeta.path("warnings").size());
+        assertEquals(5, mapped.path("content").size());
+        for (int i = 1; i <= 4; i++) {
+            assertEquals("image/png", mapped.path("content").get(i).path("mimeType").asText());
+            BufferedImage map = ImageIO.read(new ByteArrayInputStream(
+                    Base64.getDecoder().decode(mapped.path("content").get(i).path("data").asText())));
+            assertEquals(64, map.getWidth());
+            assertEquals(48, map.getHeight());
+        }
+        assertEquals(1, remover.calls);
+        assertEquals(1, pbr.calls);
+    }
+
+    @Test
+    void newToolsRequireInputAndInstalledModels() throws Exception {
+        for (String name : List.of("remove_background", "create_pbr_maps")) {
+            assertEquals(-32602, rpc("tools/call", "{\"name\":\"" + name + "\",\"arguments\":{}}")
+                    .path("error").path("code").asInt(), name);
+            assertEquals(-32602, rpc("tools/call", "{\"name\":\"" + name
+                    + "\",\"arguments\":{\"image\":\"not-an-image\"}}").path("error").path("code").asInt(), name);
+        }
+        remover.installed = false;
+        JsonNode missing = rpc("tools/call", """
+                {"name":"remove_background","arguments":{"image":"%s"}}
+                """.formatted(encodedImage(64, 64))).path("result");
+        assertTrue(missing.path("isError").asBoolean());
+        assertTrue(missing.path("content").get(0).path("text").asText().contains("Download"));
+        assertEquals(0, remover.calls);
+        pbr.installed = false;
+        JsonNode missingPbr = rpc("tools/call", """
+                {"name":"create_pbr_maps","arguments":{"image":"%s"}}
+                """.formatted(encodedImage(64, 64))).path("result");
+        assertTrue(missingPbr.path("isError").asBoolean());
+        assertTrue(missingPbr.path("content").get(0).path("text").asText().contains("Download"));
+        assertEquals(0, pbr.calls);
+    }
+
     private static String encodedImage(int width, int height) throws Exception {
         var bytes = new java.io.ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", bytes);
@@ -395,6 +475,45 @@ class ImageGenerationMcpServerTest {
             tile = tileSize;
             return new net.talaatharb.imagegen.service.UpscaledImage(new BufferedImage(image.getWidth() * 4,
                     image.getHeight() * 4, BufferedImage.TYPE_INT_RGB), id(), 4, Duration.ofMillis(1));
+        }
+    }
+
+    private static final class FakeRemover implements net.talaatharb.imagegen.service.BackgroundRemovalService {
+        private boolean installed = true;
+        private int calls;
+        @Override public String id() { return "fake-removebg"; }
+        @Override public String displayName() { return id(); }
+        @Override public String description() { return "test"; }
+        @Override public boolean isInstalled() { return installed; }
+        @Override public void install(ProgressListener progress) { fail("Must not download"); }
+        @Override public net.talaatharb.imagegen.service.BackgroundRemovalResult removeBackground(BufferedImage image,
+                ProgressListener progress) {
+            calls++;
+            BufferedImage cutout = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_ARGB);
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < image.getWidth(); x++) {
+                    cutout.setRGB(x, y, 0x80FF0000);
+                }
+            }
+            BufferedImage mask = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_BYTE_GRAY);
+            return new net.talaatharb.imagegen.service.BackgroundRemovalResult(cutout, mask, id(),
+                    Duration.ofMillis(2));
+        }
+    }
+
+    private static final class FakePbr implements net.talaatharb.imagegen.service.PbrTextureService {
+        private boolean installed = true;
+        private int calls;
+        @Override public String id() { return "fake-pbr"; }
+        @Override public String displayName() { return id(); }
+        @Override public String description() { return "test"; }
+        @Override public boolean isInstalled() { return installed; }
+        @Override public void install(ProgressListener progress) { fail("Must not download"); }
+        @Override public net.talaatharb.imagegen.service.PbrTextureResult createPbrMaps(BufferedImage image,
+                ProgressListener progress) {
+            calls++;
+            return new net.talaatharb.imagegen.service.PbrTextureResult(image, image, image, image, id(),
+                    Duration.ofMillis(3));
         }
     }
 

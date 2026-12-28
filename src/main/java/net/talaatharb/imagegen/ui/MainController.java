@@ -49,6 +49,12 @@ public class MainController {
     @FXML private javafx.scene.control.Tab ocrTab;
     private final com.google.inject.Provider<OcrPane> ocrPane;
     private final List<net.talaatharb.imagegen.service.OcrService> ocrServices;
+    private final com.google.inject.Provider<BackgroundRemovalPane> backgroundRemovalPane;
+    private final List<net.talaatharb.imagegen.service.BackgroundRemovalService> backgroundRemovalServices;
+    private final com.google.inject.Provider<PbrTexturePane> pbrPane;
+    private final List<net.talaatharb.imagegen.service.PbrTextureService> pbrServices;
+    @FXML private javafx.scene.control.Tab backgroundRemovalTab;
+    @FXML private javafx.scene.control.Tab pbrTab;
 
     @FXML private Label statusLabel;
     @FXML private ProgressBar statusProgress;
@@ -65,7 +71,11 @@ public class MainController {
             com.google.inject.Provider<ImageUpscalingPane> upscalingPane,
             List<net.talaatharb.imagegen.service.ImageEditingService> editingServices,
             List<net.talaatharb.imagegen.service.ImageUpscalingService> upscalingServices,
-            com.google.inject.Provider<OcrPane> ocrPane, List<net.talaatharb.imagegen.service.OcrService> ocrServices) {
+            com.google.inject.Provider<OcrPane> ocrPane, List<net.talaatharb.imagegen.service.OcrService> ocrServices,
+            com.google.inject.Provider<BackgroundRemovalPane> backgroundRemovalPane,
+            List<net.talaatharb.imagegen.service.BackgroundRemovalService> backgroundRemovalServices,
+            com.google.inject.Provider<PbrTexturePane> pbrPane,
+            List<net.talaatharb.imagegen.service.PbrTextureService> pbrServices) {
         this.runner = runner;
         this.settings = settings;
         this.store = store;
@@ -78,6 +88,10 @@ public class MainController {
         this.upscalingServices = upscalingServices;
         this.ocrPane = ocrPane;
         this.ocrServices = ocrServices;
+        this.backgroundRemovalPane = backgroundRemovalPane;
+        this.backgroundRemovalServices = backgroundRemovalServices;
+        this.pbrPane = pbrPane;
+        this.pbrServices = pbrServices;
     }
 
     @FXML
@@ -85,6 +99,8 @@ public class MainController {
         editingTab.setContent(editingPane.get());
         upscalingTab.setContent(upscalingPane.get());
         ocrTab.setContent(ocrPane.get());
+        backgroundRemovalTab.setContent(backgroundRemovalPane.get());
+        pbrTab.setContent(pbrPane.get());
         statusLabel.textProperty().bind(runner.messageProperty());
         statusProgress.progressProperty().bind(runner.progressProperty());
         statusProgress.visibleProperty().bind(runner.runningProperty());
@@ -177,6 +193,10 @@ public class MainController {
         Spinner<Integer> upscaleTile = new Spinner<>(32, 256, settings.mcpUpscalingTileSize(), 32);
         var ocrModel = UiSupport.modelCombo(ocrServices);
         selectConfigured(ocrModel, settings.mcpOcrModel());
+        var removeBgModel = UiSupport.modelCombo(backgroundRemovalServices);
+        selectConfigured(removeBgModel, settings.mcpBackgroundRemovalModel());
+        var pbrModel = UiSupport.modelCombo(pbrServices);
+        selectConfigured(pbrModel, settings.mcpPbrModel());
         fields.addRow(2, new Label("Img2img / inpainting model:"), editModel);
         fields.addRow(3, new Label("Instruction editing model:"), instructionModel);
         fields.addRow(4, new Label("Default editing mode:"), editMode);
@@ -184,6 +204,8 @@ public class MainController {
         fields.addRow(6, new Label("Upscaling model (4x):"), upscaleModel);
         fields.addRow(7, new Label("Upscaling tile size:"), upscaleTile);
         fields.addRow(8, new Label("OCR model:"), ocrModel);
+        fields.addRow(9, new Label("Background removal model:"), removeBgModel);
+        fields.addRow(10, new Label("PBR texture model:"), pbrModel);
         dialog.getDialogPane().setContent(fields);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
         javafx.scene.Node ok = dialog.getDialogPane().lookupButton(ButtonType.OK);
@@ -207,6 +229,8 @@ public class MainController {
                             editMode.getValue(), editStrength.getValue().floatValue(),
                             upscaleModel.getValue().id(), upscaleTile.getValue());
                     settings.setMcpOcrModel(ocrModel.getValue().id());
+                    settings.setMcpBackgroundRemovalModel(removeBgModel.getValue().id());
+                    settings.setMcpPbrModel(pbrModel.getValue().id());
                 });
     }
 

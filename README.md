@@ -10,6 +10,8 @@ A JavaFX desktop app for local, offline image generation with models that run on
 | Image Editing | `ImageEditingService` | `SdCppImageEditingService` (SD 1.5 img2img/inpainting, FLUX.2 Klein instruction editing) |
 | Upscaling | `ImageUpscalingService` | `SdCppUpscalingService` (Real-ESRGAN 4x) |
 | OCR | `OcrService` | `LlamaCppOcrService` (llama.cpp vision-language models) |
+| Background Removal | `BackgroundRemovalService` | `Ben3OnnxBackgroundRemovalService` (BEN3, ONNX Runtime) |
+| PBR Textures | `PbrTextureService` | `OnnxPbrTextureService` (PBRify Remix normal/roughness/height, ONNX Runtime) |
 
 The tab shows a live preview while sampling. Finished images can be saved as PNG, copied to the clipboard, or regenerated with the same seed, and earlier results stay in a history strip.
 
@@ -40,8 +42,11 @@ What has been verified end-to-end (on an i7-11800H CPU, 512×512):
 | SD 1.5 + LCM-LoRA | ~47 s for 4 steps |
 | LCM Dreamshaper v7 (ONNX) | ~30 s including model load (4 steps) |
 | Image Generation tab | Clicking Generate shows an SDXS image (UI test) |
+| BEN3 background removal (ONNX) | ~14 s for a 400×300 test image including model load |
+| PBRify Remix PBR maps (ONNX) | ~13 s for a 700×600 test image (4 tiles, all three maps) |
 
 The other catalog entries use files whose existence and sizes were checked on Hugging Face, plus the sd.cpp options documented for them. They are too large to run in CI.
+The background-removal and PBR models were also checked end-to-end on the CPU by `BackgroundRemovalAndPbrIntegrationTest` (a synthetic shape cutout and a gradient texture); the PBR maps have not been reviewed visually in a 3D material previewer.
 
 Other components:
 
@@ -79,13 +84,13 @@ are shared between the window and tray, and apply to new UI and MCP tasks. The s
 `~/.image-gen/settings.properties`.
 
 - **sd.cpp models** switch to the Vulkan build of `sd-cli` (Windows and Linux), which works on NVIDIA, AMD and Intel GPUs without CUDA. It is downloaded the first time. On macOS, Metal is always used.
-- **ONNX models** use DirectML on Windows x64 (any DirectX 12 GPU). The DirectML build of ONNX Runtime (~15 MB) is downloaded the first time, and the app may need a restart.
+- **ONNX models** (Stable Diffusion, BEN3 background removal, PBRify Remix) use DirectML on Windows x64 (any DirectX 12 GPU). The DirectML build of ONNX Runtime (~15 MB) is downloaded the first time, and the app may need a restart.
 - **OCR models** use llama.cpp's Vulkan build on Windows and Linux, with automatic model-layer and vision-projector GPU offloading. On macOS the prebuilt Metal runtime is used.
 - With 4 GB of VRAM, prefer SDXS, SD 1.5 (+LCM) or SD-Turbo. The transformer models (PixArt, FLUX, Z-Image) need 6–8 GB or more, or run on the CPU with 16 GB+ of RAM.
 
 With GPU enabled, **GPU settings...** lists the devices detected by the installed sd.cpp GPU build.
 Select the desired GPU by name, or keep Automatic for the backend's default. The selection applies to
-generation, editing, upscaling and MCP tasks. If the device list changes, select it again instead of
+generation, editing, upscaling, background removal, PBR textures and MCP tasks. If the device list changes, select it again instead of
 running on a different GPU. OCR matches the selected sd.cpp GPU by its reported description against
 llama.cpp's devices; if it is missing or ambiguous, OCR reports an error instead of choosing another GPU.
 Listing devices may first download the sd.cpp GPU build.
@@ -136,11 +141,11 @@ The **MCP** toggle beside GPU starts a Streamable HTTP MCP endpoint at
 `http://127.0.0.1:8764/mcp`. It is **off on every startup**, even if it was enabled
 last time. Turning it off or exiting the app stops the listener and cancels its active generation.
 
-Use **MCP settings...** while the server is off to change its port and default model.
-The system tray menu also has an **MCP server** checkbox and **MCP settings...**.
+Use **MCP settings...** while the server is off to change its port, default generation model and
+per-task default models. The system tray menu also has an **MCP server** checkbox and **MCP settings...**.
 Tray and window toggles stay synchronized; settings are disabled in both while MCP is running.
 The initial model is **Stable Diffusion 1.5 + LCM-LoRA** (`sd15-lcm`). These preferences
-are saved as `mcp.port` and `mcp.model` in `~/.image-gen/settings.properties`.
+are saved as `mcp.port`, `mcp.model` and the per-task `mcp.*` keys in `~/.image-gen/settings.properties`.
 
 Connect an MCP client using its Streamable HTTP URL setting. Available tools:
 
@@ -151,6 +156,8 @@ Connect an MCP client using its Streamable HTTP URL setting. Available tools:
 | `edit_image` | Required base64 `image` and `prompt`; `mask` required for inpainting; optional `mode`, `model`, `strength` and generation settings | Edited PNG and generation metadata |
 | `upscale_image` | Required base64 `image`; optional `model`, `tile_size` | 4x PNG with dimensions, scale and elapsed time |
 | `ocr_image` | Required base64 `image`; optional `model` | Recognized text, then a JSON block with model, characters and elapsed time |
+| `remove_background` | Required base64 `image`; optional `model` | Transparent PNG cutout and a JSON block with model, dimensions and elapsed time |
+| `create_pbr_maps` | Required base64 `image`; optional `model` | JSON block with model, dimensions, map list and normal convention, then four PNGs: base color, normal, roughness, height |
 
 Omitted generation settings use the chosen model's defaults; `seed` defaults to `-1`
 (random). Optional values may also be null, empty/whitespace, or `"default"` (case-insensitive).
@@ -159,13 +166,14 @@ unsupported negative prompts/guidance and extra arguments are ignored. Correctio
 in the result metadata's `warnings` array. A nonblank string `prompt` (up to 8192 characters)
 is still required, and transport, unavailable-model, busy and runtime errors remain errors.
 For example, call `generate_image` with `{"prompt":"a fox in a meadow","model":"default","seed":42}`.
-`list_models` also lists editing capabilities, upscalers and their configured defaults.
+`list_models` also lists editing capabilities, upscalers, OCR, background-removal and PBR models and their configured defaults.
 
 Image tools accept **base64 PNG/JPEG bytes**, optionally as `data:image/png;base64,...`
 or `data:image/jpeg;base64,...`; they do not accept filesystem paths or fetch URLs.
 Each input file is limited to 8 MiB and 16 megapixels. Image requests may be up to 24 MiB;
 non-image requests remain limited to 64 KiB. Upscaled output is limited to 16 megapixels.
-Invalid input images and missing/mismatched inpainting masks are essential errors.
+`create_pbr_maps` returns four PNGs at the input dimensions, so large inputs produce a large response;
+the normal map uses the OpenGL convention (+Y up). Invalid input images and missing/mismatched inpainting masks are essential errors.
 
 The settings window (also available from the tray) includes these persistent defaults:
 
@@ -177,9 +185,13 @@ The settings window (also available from the tray) includes these persistent def
 | Editing strength | `0.75` |
 | Upscaling model | Real-ESRGAN x4plus (`realesrgan-x4plus`) |
 | Upscaling tile size | `128` |
+| OCR model | SmolVLM 500M (`smolvlm-500m`) |
+| Background removal model | BEN3 (`ben3`) |
+| PBR texture model | PBRify Remix (`pbrify-remix`) |
 
-For example, `edit_image` takes `{"image":"<base64 PNG>","prompt":"make this a watercolor","mode":"img2img"}`
-and `upscale_image` takes `{"image":"<base64 PNG>","model":"default"}`.
+For example, `edit_image` takes `{"image":"<base64 PNG>","prompt":"make this a watercolor","mode":"img2img"}`,
+`upscale_image` takes `{"image":"<base64 PNG>","model":"default"}`, and both `remove_background` and
+`create_pbr_maps` take `{"image":"<base64 PNG>","model":"default"}`.
 Download the desired model in the app first; MCP will report a missing-model error rather
 than initiate a large model download. GPU mode applies to MCP tasks too; if the model files are
 already present, a missing runtime executable is downloaded as needed. UI and MCP requests share one worker; a busy
@@ -249,6 +261,33 @@ FLUX.2 Klein instruction editing is wired to sd.cpp's `--ref-image` and covered 
 argument/capability tests, but has **not** been run end-to-end here (multi-GB download).
 FLUX.1 Kontext and an ONNX upscaler remain future additions.
 
+## Background removal and PBR textures
+
+**Background Removal** loads a PNG/JPEG and offers the [BEN3](https://huggingface.co/PramaLLC/BEN3) model (MIT,
+`ben3.onnx`, ~432 MB) from PramaLLC. The graph runs at 1024×1024 on the CPU or DirectML; the input is resized to
+1024×1024 and the best-scoring of its three foreground masks is upsampled bilinearly to the original size and applied
+as the alpha channel. The result is a transparent PNG: **Save PNG...** keeps the alpha channel, or tick
+**Show mask** to inspect the grayscale matte. Download the model once in the tab; it is cached under
+`~/.image-gen/models/hf/PramaLLC--BEN3`. Fine edges are limited by the 1024×1024 working resolution.
+
+**PBR Textures** turns a surface image (for example an albedo texture) into a PBR material using the CC0 ONNX
+exports from [fernandotonon/QtMeshEditor-pbrify-onnx](https://huggingface.co/fernandotonon/QtMeshEditor-pbrify-onnx)
+of [Kim2091/PBRify_Remix](https://huggingface.co/Kim2091/PBRify_Remix): tangent-space normal, roughness and height
+(three files, ~1.6 MB each). Base color is the input image. Roughness and height are reduced to 8-bit grayscale
+using Rec.601 luminance. Normal maps use the OpenGL convention (+Y up). Large images are processed in 512×512 tiles
+with 32 px feathered overlap to bound memory; each map is returned at the input size. The tab previews each map (with
+an optional 2×2 tiling preview) and exports one PNG or all four PNGs (`<name>-basecolor.png`, `<name>-normal.png`,
+`<name>-roughness.png`, `<name>-height.png`). Models are cached under
+`~/.image-gen/models/hf/fernandotonon--QtMeshEditor-pbrify-onnx`.
+
+License note: the export repository and PBRify_Remix are published under CC0-1.0, and the model README states the
+training data is CC0 ambientCG textures; OpenModelDB also associates the architecture with UltraSharpV2
+(CC-BY-NC-SA-4.0). Review the upstream license terms yourself before commercial use.
+
+Both tabs share the cancellable worker, GPU switch, download confirmation and model cache with the other tasks.
+The same models are exposed to MCP clients as `remove_background` and `create_pbr_maps` (defaults are set in MCP
+settings); MCP requires the model to be downloaded in the app first.
+
 ## Run
 
 ```
@@ -272,14 +311,18 @@ mvn test -Dtest=GenerationTabIntegrationTest -Dimagegen.integration=true  # MCP 
 mvn test -Dtest=TrayIntegrationTest -Dimagegen.integration=true  # native tray controls (run separately)
 mvn test -Dtest=ImageTasksIntegrationTest -Dimagegen.integration=true  # real editing/upscaling backends
 mvn test -Dtest=ImageTasksMcpIntegrationTest -Dimagegen.integration=true  # new tabs + HTTP tools (run separately)
+mvn test -Dtest=BackgroundRemovalAndPbrIntegrationTest -Dimagegen.integration=true  # real BEN3 + PBRify Remix
 ```
 
 The integration tests download the models they need:
 
 - SDXS, SD 1.5 + LCM-LoRA and LCM Dreamshaper ONNX (~7 GB in total)
+- BEN3 (~432 MB) and PBRify Remix (~4.7 MB) for the background-removal/PBR test
 - a tiny ONNX test model
 
-They write the generated images to `target/integration-images`.
+They write the generated images to `target/integration-images`. The background-removal/PBR test writes
+`ben3-cutout.png`, `pbr-normal.png`, `pbr-roughness.png` and `pbr-height.png`; unit tests do not need any model
+files and run with `mvn verify`.
 The window test also exercises the MCP toggle, busy errors and cancellation, then generates
 with SD 1.5 + LCM over HTTP. That model must already be downloaded.
 The image-task tests download only SD 1.5 and Real-ESRGAN if missing, not FLUX.
@@ -299,13 +342,13 @@ The project setup follows [stt-tts](https://github.com/TalaatHarb/stt-tts):
 net.talaatharb.imagegen
 ├── ImageGenApp / ImageGenLauncher / ApplicationTray / SingleInstance
 ├── config/                       AppModule (service list, model store), AppSettings (saved preferences)
-├── service/                      ImageGenerationService + request/result/defaults records
+├── service/                      task service interfaces (generation, editing, upscaling, OCR, background removal, PBR) + request/result/defaults records
 ├── generation/sdcpp/             stable-diffusion.cpp: generation/editing, Real-ESRGAN, engine, parser, catalog
-├── generation/onnx/              ONNX Runtime pipeline: CLIP tokenizer, LCM/Euler-a schedulers, model catalog
+├── generation/onnx/              ONNX Runtime: Stable Diffusion pipeline, BEN3 background removal, PBRify PBR maps, model catalog
 ├── image/                        tensor <-> image conversion, latent previews
 ├── model/                        Hugging Face downloader (resumable), model cache, ONNX helpers, DirectML runtime
 ├── mcp/                          localhost-only HTTP MCP tools, using the shared generation worker
-└── ui/                           generation/editing/upscaling tabs, settings, shared background worker
+└── ui/                           generation, editing, upscaling, OCR, background-removal and PBR tabs, settings, shared background worker
 ```
 
 To add a new image task, add a service interface in `service/`, an FXML tab plus a controller in `ui/`, and a `<Tab>` in `main.fxml`.
@@ -314,13 +357,13 @@ To add a new image task, add a service interface in `service/`, an FXML tab plus
 
 ### Proposed image and video tools
 
-These are candidates, not implemented features. Before integration, verify model and runtime
-availability, licenses, hardware requirements, and compatibility with the app's local,
-offline workflow and supported platforms. The proposed priority is:
+These are candidates or follow-ups; completed items stay checked as a record. Before integrating
+new items, verify model and runtime availability, licenses, hardware requirements, and compatibility
+with the app's local, offline workflow and supported platforms. The proposed priority is:
 
-1. [ ] **BEN3 background removal.** Add a background-removal service, tab and MCP tool,
-   starting with transparent PNG output. Explore transparent WebM with audio separately:
-   video handling and export need a new pipeline.
+1. [x] **BEN3 background removal.** Implemented as the Background Removal tab and `remove_background`
+   MCP tool with transparent PNG output (see [Background removal and PBR textures](#background-removal-and-pbr-textures)).
+   Transparent WebM with audio remains future work: video handling and export need a new pipeline.
 2. [ ] **Ideogram 4.6 generation and editing.** Evaluate a compatible local backend, then
    add generation and multi-step editing to the existing model selectors. Investigate
    snapback support for preserving unchanged pixels.
@@ -348,10 +391,12 @@ resource limits and transport design.
 These are separate future features; evaluate local runtime support, model and dependency
 licenses, hardware requirements and output interoperability before choosing a backend.
 
-- [ ] **PBR texture creation.** Start by evaluating lightweight image-to-material
-  workflows, including [Materialize](https://github.com/BoundingBoxSoftware/Materialize)
-  (GPL-3.0; review integration implications). Plan multi-map export, a material preview,
-  tiling controls and normal-map conventions.
+- [x] **PBR texture creation.** Implemented with lightweight ONNX models from PBRify Remix
+  (normal, roughness, height) in the PBR Textures tab and the `create_pbr_maps` MCP tool, with
+  multi-map PNG export, per-map preview, a 2×2 tiling preview and OpenGL (+Y up) normal maps
+  (see [Background removal and PBR textures](#background-removal-and-pbr-textures)).
+  Remaining ideas: a 3D material preview and [Materialize](https://github.com/BoundingBoxSoftware/Materialize)
+  comparison (GPL-3.0; review integration implications).
 - [ ] **Comfy Tatami.** Evaluate as an optional higher-quality PBR backend for base color,
   normal, height, roughness and ambient occlusion maps from a surface image or prompt.
   Its [ComfyUI workflow](https://docs.comfy.org/tutorials/3d/comfy-tatami) requires a
